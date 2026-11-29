@@ -277,7 +277,7 @@ textarea.inp{min-height:90px;font-size:13px}
     </div>
   </section>
 
-  <p class="foot">Map © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Routing by OpenRouteService or FOSSGIS OSRM, elevation by Open-Meteo, search by Nominatim, lighting by Overpass. Give a new route a glance before you run it.</p>
+  <p class="foot">Stride v2.3 · Map © <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> · data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Routing by OpenRouteService or FOSSGIS OSRM, elevation by Open-Meteo, search by Nominatim, lighting by Overpass. Give a new route a glance before you run it.</p>
 </aside>
 
 <main class="mapwrap">
@@ -380,17 +380,19 @@ const EMPTY={type:'FeatureCollection',features:[]};
 const fc=list=>({type:'FeatureCollection',features:list.map(([c,p])=>({type:'Feature',properties:p||{},geometry:{type:'LineString',coordinates:c.map(q=>[q[1],q[0]])}}))});
 const src={others:EMPTY,sel:EMPTY,done:EMPTY,track:EMPTY};
 function ensureLayers(){
-  if(!map.isStyleLoaded()||map.getLayer('track'))return;
-  for(const k in src)if(!map.getSource(k))map.addSource(k,{type:'geojson',data:src[k]});
-  const lay={'line-cap':'round','line-join':'round'},add=l=>{if(!map.getLayer(l.id))map.addLayer(l)};
-  add({id:'others',type:'line',source:'others',layout:lay,paint:{'line-color':['get','color'],'line-width':4,'line-opacity':0.5}});
-  add({id:'sel-case',type:'line',source:'sel',layout:lay,paint:{'line-color':'#ffffff','line-width':10,'line-opacity':0.95}});
-  add({id:'sel',type:'line',source:'sel',layout:lay,paint:{'line-color':['coalesce',['get','color'],'#e5402a'],'line-width':6}});
-  add({id:'done',type:'line',source:'done',layout:lay,paint:{'line-color':'#7a7e84','line-width':6}});
-  add({id:'track',type:'line',source:'track',layout:lay,paint:{'line-color':'#1f6feb','line-width':3}});
+  const lay={'line-cap':'round','line-join':'round'};
+  try{
+    for(const k in src)if(!map.getSource(k))map.addSource(k,{type:'geojson',data:src[k]});
+    const add=l=>{if(!map.getLayer(l.id))map.addLayer(l)};
+    add({id:'others',type:'line',source:'others',layout:lay,paint:{'line-color':['get','color'],'line-width':4,'line-opacity':0.6}});
+    add({id:'sel-case',type:'line',source:'sel',layout:lay,paint:{'line-color':'#ffffff','line-width':10,'line-opacity':0.95}});
+    add({id:'sel',type:'line',source:'sel',layout:lay,paint:{'line-color':['coalesce',['get','color'],'#e5402a'],'line-width':6}});
+    add({id:'done',type:'line',source:'done',layout:lay,paint:{'line-color':'#7a7e84','line-width':6}});
+    add({id:'track',type:'line',source:'track',layout:lay,paint:{'line-color':'#1f6feb','line-width':3}});
+  }catch(e){setTimeout(ensureLayers,300)}
 }
-map.on('style.load',ensureLayers);map.on('styledata',()=>{try{ensureLayers()}catch(e){}});map.on('idle',()=>{try{ensureLayers()}catch(e){}});
-function setSrc(k,d){src[k]=d;if(!map.getSource(k))try{ensureLayers()}catch(e){}const s=map.getSource(k);if(s)s.setData(d)}
+map.on('style.load',ensureLayers);map.on('styledata',()=>{if(!map.getLayer('track'))ensureLayers()});
+function setSrc(k,d){src[k]=d;if(!map.getSource(k))ensureLayers();const s=map.getSource(k);if(s)s.setData(d)}
 function fitTo(c,opt){if(!c||!c.length)return;try{map.fitBounds(bounds(c),Object.assign({padding:44,maxZoom:16,duration:600},opt))}catch(e){}}
 map.on('click',e=>{
   if(R)return;
@@ -501,9 +503,9 @@ function counts(){$('#nSaved').textContent=saved.length||'';$('#nRuns').textCont
 
 /* ================= routing ================= */
 let active=0;const queue=[];
-const slot=()=>new Promise(r=>{const go=()=>{if(active<2){active++;r()}else queue.push(go)};go()});
-const release=()=>{active--;const n=queue.shift();if(n)setTimeout(n,120)};
-let done=0,total=1;
+const slot=()=>new Promise(r=>{const go=()=>{if(active<(S.orsKey?2:1)){active++;r()}else queue.push(go)};go()});
+const release=()=>{active--;const n=queue.shift();if(n)setTimeout(n,S.orsKey?120:350)};
+let done=0,total=1,netFails=0;
 const orsTimes=[];
 async function orsSlot(sig){for(;;){if(sig&&sig.aborted)throw abortErr();const now=Date.now();while(orsTimes.length&&now-orsTimes[0]>60000)orsTimes.shift();if(orsTimes.length<38){orsTimes.push(now);return}
   const w=60000-(now-orsTimes[0])+250;msg('Pausing a moment for the routing limit…');await sleep(Math.min(w,4000))}}
@@ -525,7 +527,7 @@ async function viaORS(spec,sig){
       extra_info:orsGreen?['surface','green']:['surface'],preference:'recommended',radiuses:spec.pts.map((_,i)=>i===0?1000:2000)};
     if(Object.keys(o).length)body.options=o;
     await orsSlot(sig);
-    const r=await fetch('https://api.openrouteservice.org/v2/directions/foot-walking/geojson',{method:'POST',signal:sig,headers:{'Authorization':S.orsKey,'Content-Type':'application/json','Accept':'application/geo+json, application/json'},body:JSON.stringify(body)});
+    let r;try{r=await fetch('https://api.openrouteservice.org/v2/directions/foot-walking/geojson',{method:'POST',signal:sig,headers:{'Authorization':S.orsKey,'Content-Type':'application/json','Accept':'application/geo+json, application/json'},body:JSON.stringify(body)})}catch(e){if(e.name==='AbortError')throw e;await sleep(2500*(a+1));continue}
     if(r.status===429){await sleep(4000);continue}
     if(r.status===401||r.status===403)throw new Error('OpenRouteService rejected the key. Check it in Settings');
     const j=await r.json().catch(()=>({}));
@@ -553,18 +555,21 @@ function osrmText(st){const m=st.maneuver,mod=m.modifier||'',on=st.name?' onto '
     default:return (mod==='uturn'?'Make a U-turn':mod==='straight'?'Go straight':mod?'Turn '+mod:'Continue')+on}}
 async function viaOSRM(spec,sig){
   const c=spec.pts.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';');
-  for(let a=0;a<3;a++){
+  for(let a=0;a<4;a++){
     if(sig.aborted)throw abortErr();
-    const r=await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${c}?overview=full&geometries=geojson&steps=true&continue_straight=false`,{signal:sig});
-    if(r.status===429||r.status>=500){await sleep(1500*(a+1));continue}
-    const j=await r.json();if(j.code!=='Ok')throw new Error(j.message||j.code);
+    if(netFails>=5)throw new Error('BUSY');
+    let r;
+    try{r=await fetch(`https://routing.openstreetmap.de/routed-foot/route/v1/foot/${c}?overview=full&geometries=geojson&steps=true&continue_straight=false`,{signal:sig})}
+    catch(e){if(e.name==='AbortError')throw e;if(++netFails>=5)throw new Error('BUSY');msg('The free routing server is busy, retrying…');await sleep(2500*(a+1));continue}
+    if(r.status===429||r.status>=500){msg('The free routing server is busy, retrying…');await sleep(2500*(a+1));continue}
+    netFails=0;const j=await r.json();if(j.code!=='Ok')throw new Error(j.message||j.code);
     const rt=j.routes[0],coords=rt.geometry.coordinates.map(q=>[q[1],q[0]]),km=rt.distance/1000,cues=[];let acc=0;
     rt.legs.forEach((lg,li)=>lg.steps.forEach(st=>{const m=st.maneuver,t=m.type,k=acc/1000;acc+=st.distance;
       if(t==='depart'&&li>0)return;if(t==='arrive'&&li<rt.legs.length-1)return;if(t==='new name'||t==='notification'||((t==='continue'||t==='turn')&&m.modifier==='straight'))return;
       cues.push({km:k,text:osrmText(st),ang:OS_ANG[m.modifier]??0,type:t==='arrive'?'end':t==='depart'?'start':'turn'})}));
     return {km,coords,cum:cumOf(coords,km),cues};
   }
-  throw new Error('Routing server is busy');
+  throw new Error('BUSY');
 }
 
 /* ---- plan jobs ---- */
@@ -660,7 +665,7 @@ async function search(more){
   if(!S.start){msg('Set a start point first: use your location, search, or tap the map.');return}
   if(ctrl)ctrl.abort();ctrl=new AbortController();const sig=ctrl.signal;
   if(!more){found=[];sel=-1;round=0}else round++;
-  $('#go').disabled=true;$('#more').hidden=true;done=0;total=1;prog(0.02);
+  $('#go').disabled=true;$('#more').hidden=true;done=0;total=1;netFails=0;prog(0.02);
   msg((more?'Looking for more routes':'Planning routes')+(S.orsKey?'…':' with the basic router…'));
   const D=S.km,tol=S.tol,res=[];let note='';
   try{
@@ -685,7 +690,8 @@ async function search(more){
     const inTol=found.filter(r=>Math.abs(r.dev)<=S.tol).length;
     msg(note||(inTol?`${inTol} route${inTol>1?'s':''} within ±${Math.round(S.tol*100)}% of ${fmtD(D)}.`:'Nothing landed inside your leeway, so here are the closest matches. Try a wider leeway or nudge the start.'));
     renderResults(true);$('#more').hidden=false;
-  }catch(e){if(e.name!=='AbortError')msg('Couldn\'t plan routes: '+e.message+'.')}
+  }catch(e){if(e.name!=='AbortError'){const busy=e.message==='BUSY'||/failed to fetch|load failed|networkerror/i.test(e.message);
+    msg(busy?(S.orsKey?'The routing server didn\'t respond. Check your signal and try again in a minute.':'The free routing server is busy or limiting requests. Wait a minute and try again, or add a free OpenRouteService key in Settings for faster, more reliable routing.'):'Couldn\'t plan routes: '+e.message+'.')}}
   finally{if(!sig.aborted){$('#go').disabled=false;prog(1);setTimeout(()=>prog(0),600)}}
 }
 $('#go').onclick=()=>search(false);
