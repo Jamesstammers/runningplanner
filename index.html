@@ -374,12 +374,13 @@ const STY={light:'https://tiles.openfreemap.org/styles/liberty',dark:'https://ti
 const dark=matchMedia('(prefers-color-scheme: dark)');
 const map=new maplibregl.Map({container:'map',style:STY.light,center:S.start?[S.start[1],S.start[0]]:[-0.1278,51.5074],zoom:S.start?14:11,attributionControl:{compact:true},dragRotate:true});
 map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),'top-right');
-async function pickStyle(){let u=STY.light;if(dark.matches){try{const r=await fetch(STY.dark);if(r.ok)u=STY.dark}catch(e){}}if(u!==curStyle){curStyle=u;map.setStyle(u)}}
+async function pickStyle(){let u=STY.light;if(dark.matches){try{const r=await fetch(STY.dark);if(r.ok)u=STY.dark}catch(e){}}if(u!==curStyle){curStyle=u;map.setStyle(u,{diff:false})}}
 let curStyle=STY.light;pickStyle();dark.addEventListener('change',pickStyle);
 const EMPTY={type:'FeatureCollection',features:[]};
 const fc=list=>({type:'FeatureCollection',features:list.map(([c,p])=>({type:'Feature',properties:p||{},geometry:{type:'LineString',coordinates:c.map(q=>[q[1],q[0]])}}))});
 const src={others:EMPTY,sel:EMPTY,done:EMPTY,track:EMPTY};
 function ensureLayers(){
+  if(!map.isStyleLoaded()||map.getLayer('track'))return;
   for(const k in src)if(!map.getSource(k))map.addSource(k,{type:'geojson',data:src[k]});
   const lay={'line-cap':'round','line-join':'round'},add=l=>{if(!map.getLayer(l.id))map.addLayer(l)};
   add({id:'others',type:'line',source:'others',layout:lay,paint:{'line-color':['get','color'],'line-width':4,'line-opacity':0.5}});
@@ -388,8 +389,8 @@ function ensureLayers(){
   add({id:'done',type:'line',source:'done',layout:lay,paint:{'line-color':'#7a7e84','line-width':6}});
   add({id:'track',type:'line',source:'track',layout:lay,paint:{'line-color':'#1f6feb','line-width':3}});
 }
-map.on('style.load',ensureLayers);
-function setSrc(k,d){src[k]=d;const s=map.getSource(k);if(s)s.setData(d)}
+map.on('style.load',ensureLayers);map.on('styledata',()=>{try{ensureLayers()}catch(e){}});map.on('idle',()=>{try{ensureLayers()}catch(e){}});
+function setSrc(k,d){src[k]=d;if(!map.getSource(k))try{ensureLayers()}catch(e){}const s=map.getSource(k);if(s)s.setData(d)}
 function fitTo(c,opt){if(!c||!c.length)return;try{map.fitBounds(bounds(c),Object.assign({padding:44,maxZoom:16,duration:600},opt))}catch(e){}}
 map.on('click',e=>{
   if(R)return;
